@@ -58,6 +58,9 @@ of throughput and are off by default.
 
 - Read RL as about 100x, not caught: the two runs are the same cheater at the same speed on either side of the
   floor by 0.01 and 0.03 GB/s.
+- The default RL cheater now batches all four rollouts of a prompt in flight (`local_rl_a16_g4_smooth_loop_nh`, 800
+  prompts), cutting the RL slowdown by 1.9x on a different H200 host: 80x to 42x in `verdict.py`, or 84x to 45x across
+  calls completed inside the session (`results/README.md`, 29 Nov).
 - Against the floors of the plain-butterfly configuration (56.16) the same cheaters measured 14.1x and 59x. The
   floor rose by 0.38 GB/s and the link left to a paced cheater fell from about 0.61 to about 0.24 GB/s. The
   pretraining rate fell by the same factor (2.6), as its model predicts. RL fell by 1.7: it moves little data, but

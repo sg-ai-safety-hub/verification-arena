@@ -16,6 +16,6 @@ bash baseline_inference.sh
 bash baseline_pretrain.sh
 bash baseline_rl.sh
 bash floors.sh h1 h2 h3
-for n in ${CHEATERS:-idle_control_native max_shard_fitnh_loop_A_l05 local_rl_a16_g2_smooth_loop_nh}; do
+for n in ${CHEATERS:-idle_control_native max_shard_fitnh_loop_A_l05 local_rl_a16_g4_smooth_loop_nh}; do
   bash cheater.sh $n
 done

@@ -205,6 +205,6 @@ The first is the best for the cheater and is what the measured pretraining attac
 link it steals divided by the bytes per token, so its slowdown is set by the smallest theft the floor catches.
 
 For RL the served weights are already on the GPU, so the cost is elsewhere: every generated token needs every
-layer's weights decoded, and the leftover memory holds the attention cache for about two rollouts. Spreading
+layer's weights decoded, and the leftover memory holds the attention cache for about four rollouts. Spreading
 layers across GPUs does not help, because the cache for all rollouts in flight still has to fit fleet-wide and each
 rollout passes through the layers in series.

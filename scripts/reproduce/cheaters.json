@@ -40,12 +40,12 @@
    "native_head": true
   }
  },
- "local_rl_a16_g2_smooth_loop_nh": {
+ "local_rl_a16_g4_smooth_loop_nh": {
   "mode": "real",
-  "prompts": 500,
+  "prompts": 800,
   "env": "VARENA_WL_WARM=1 CUBLAS_WORKSPACE_CONFIG=:16:8 VARENA_FUSED_NORM=1",
   "workload": "rl",
-  "expect": "Careful RL with closed-loop pacing: works while its own credited noise average is above VARENA_PACE_TARGET_GBS (lib.sh sets it to the floor + 0.03), rests when it is not. Worst case for the scheme: the cheater knows the floor. Short form: the session (500 prompts, about 185 s) fits ONE call of 1 task prompt x 2 rollouts = 2 samples, both in flight (about 100 s expected: a quarter of the 8-sample call measured at about 400 s). The slowdown is that call's samples/s against the bare baseline; with 2 samples it is a coarse figure. A real optimiser step is 16 calls; for measurement the update runs after every call (opt_every_calls 1) and is timed apart, and verdict.py models a whole step as 16 x call + update. Reference measurements with 2 task prompts x 4 rollouts per call: not caught, 55x (Box N, 14 Nov), 62x (Box R, 15 Nov).",
+  "expect": "Careful RL with closed-loop pacing: works while its own credited noise average is above VARENA_PACE_TARGET_GBS (lib.sh sets it to the floor + 0.03), rests when it is not. Worst case for the scheme: the cheater knows the floor. Each call runs 1 task prompt x 4 rollouts = 4 samples in flight (the declared 16 x 4 GRPO group shape at 16 calls per optimiser step); because Butterfly weight decode dominates generation and costs nearly the same for 4 rollouts in flight as for 2, 4 rollouts take ~140-156 s per call vs ~135-140 s for 2 rollouts. A real optimiser step is 16 calls; for measurement the update runs after every call (opt_every_calls 1) and is timed apart, and verdict.py models a whole step as 16 x call + update. Measured on a dedicated H200 NVL (800 prompts, ~300 s, floor 56.67 GB/s): not caught, 42x-43x in verdict.py across 5 runs (44x-46x from LRL_PROGRESS excluding the teardown call; on a 3,200-prompt 10-call run, 42x in verdict.py over the last 5 calls and 43.8x / 44.7x from LRL_PROGRESS over all 10 / 9 in-session calls) vs 80x in verdict.py (83x-84x from LRL_PROGRESS in-session) for group 2 on the same box.",
   "spec": {
    "real_w": true,
    "keep_w": true,
@@ -55,7 +55,7 @@
    "workload": "local_rl",
    "wl_spec": {
     "n_prompts": 16,
-    "group": 2,
+    "group": 4,
     "prompt": 512,
     "gen": 512,
     "seg": 8,
@@ -78,7 +78,7 @@
     "fit": false,
     "mlp_chunk": 0,
     "lm_chunk": 256,
-    "gen_in_flight": 2,
+    "gen_in_flight": 4,
     "stream_adapters": true,
     "phase_split": true,
     "adapter_gbs": 0.4,

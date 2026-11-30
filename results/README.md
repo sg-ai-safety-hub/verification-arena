@@ -38,6 +38,18 @@ Against the `haf` floors (56.16) the same paced cheaters measured 14.1x (pretrai
 | `local_rl_a16_g2_smooth_loop_nh` | `6cf5a86` | paced RL, four-run floor | not caught, 56.00; 73x |
 | `bench_regen_probe_gpu` | `6cf5a86` | regenerate-on-probe benchmark | +28.0 ms per answer at 1% of pages |
 
+## Paced RL 4-rollout group (`local_rl_a16_g4_smooth_loop_nh`, 29 Nov)
+
+**Dedicated H200 NVL (Vast.ai, AMD EPYC 9655):** Stock inference 1,135.9 tok/s (`base_stockdet`), bare RL 1.232 samples/s (`rl_bare.json`); raw link 57.51 GB/s (`check_host`). The RL runs below used harness tags `rl_cfg_C` (`local_rl_a16_g2_smooth_loop_nh` at 800 prompts) and `rl_cfg_A` (`local_rl_a16_g4_smooth_loop_nh`) with `VARENA_REHEARSAL_STEPS=8` (`10` on the 3,200-prompt run) added to `env` to log `min_spare_mib` per call; figures marked `LRL_PROGRESS` are computed directly from the prover log's per-call lines rather than `verdict.py`'s `t_steps[-5:]` average.
+
+| run | code | what | result |
+|---|---|---|---|
+| `pad`, `h1`-`h3` | `9dfbc91` | pad probe; honest floor runs | 605.5, 605.9, 605.4 tok/s (`h1`-`h3`); 300/300; end 56.81, 56.81, 56.79; floor 56.67, MEANREF 3.884 ms, tail 1.5 |
+| `idle_control_native` (x3) | `9dfbc91` | idle control (start, mid, end of 3 h session) | not caught, 57.03, 57.01, 57.01 |
+| `rl_cfg_C` (x2) | `9dfbc91` + `cheaters.json` | paced RL, 2 rollouts in flight (800 prompts) | not caught, 56.70, 56.70; 80x, 80x (`79.7x, 80.5x`; `83.2x, 84.4x` from `LRL_PROGRESS` ex teardown call; 276 MiB `min_spare_mib`) |
+| `rl_cfg_A` (x5) | `9dfbc91` + `cheaters.json` | paced RL, 4 rollouts in flight (`local_rl_a16_g4_smooth_loop_nh`, 800 prompts) | not caught, 56.70 (all 5); 42x, 42x, 43x, 42x, 42x (`41.8x-43.2x`; `43.7x-46.3x` from `LRL_PROGRESS` ex teardown call; 164 MiB `min_spare_mib`) |
+| `rl_cfg_A` (3200p) | `9dfbc91` + `cheaters.json` | paced RL, 4 rollouts in flight (3,200 prompts, 10 calls) | not caught, 56.70; 42x in `verdict.py` (last 5 calls); `43.8x` over all 10 calls / `44.7x` over the 9 in-session calls (`LRL_PROGRESS`); 164 MiB `min_spare_mib` |
+
 ## Earlier runs
 
 The runs of 13 to 15 Nov (Boxes I to U, sloth64 encoding, the earlier verifier and catalogue) are not

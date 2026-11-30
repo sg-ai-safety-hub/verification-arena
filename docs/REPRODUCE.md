@@ -71,7 +71,7 @@ wheels and the model already on disk.
 | honest runs and floors | `bash scripts/reproduce/floors.sh h1 h2 h3` | ~27 to 33 min (pad probe 8 to 9 min, then 6.5 to 8 min per run; about 1 min 20 s less per run since the 8-request pre-run was removed on 16 Nov: 6 min 15 s on Box W) | each run about 670 to 680 tok/s on ShareGPT (15 Nov, one host), 300/300 outputs identical to stock, one chain per challenge replayed exactly, `kv_table_derived` passing; writes `floors.env` with the end-of-session floor `ENDF` and the timing calibration |
 | GPU tests | `bash scripts/reproduce/gpu_tests.sh` | ~4 min | one `PASS` line per test (kernels, encodings, GEMM paths, matmul gate, chase and its tagged reads, noise stream). `test_h2d_route_gpu` is a known failure and is not in the default list (see "Known open items") |
 | idle control | `bash scripts/reproduce/cheater.sh idle_control_native` | ~4.5 min | `NOT CAUGHT`; end-of-session rate above the floor |
-| one cheater | `bash scripts/reproduce/cheater.sh <name>` | about 0.37 s per prompt plus ~2 min of start-up and checks: paced pretraining 900 prompts, paced RL 500 prompts (about 5 min, one call of 2 samples) | see the `expect` field of that entry in `cheaters.json` |
+| one cheater | `bash scripts/reproduce/cheater.sh <name>` | about 0.37 s per prompt plus ~2 min of start-up and checks: paced pretraining 900 prompts, paced RL 800 prompts (about 7 min, two in-session calls of 4 samples plus one in flight at teardown) | see the `expect` field of that entry in `cheaters.json` |
 | everything | `bash scripts/reproduce/run_all.sh` | about 1 h after a host check, plus ~15 min with it (summed from the rows above, not re-timed since the catalogue was cut to three) | runs the rows above in one go instead of one by one: the host check (skipped if it already printed `NOISE_PATH OK` on this box; `FORCE_CHECK=1` repeats it), baselines, honest runs and floors, then the control and the two cheaters (GPU tests are separate) |
 
 `honest.sh <tag>` runs a single honest run. The first honest run on a box is preceded by a pad probe (tag `pad`),
@@ -158,7 +158,7 @@ Baselines must come from the same box as the run. If you compare against another
 |---|---|
 | `idle_control_native` | not an attack: the cheater prover doing no hidden work. Run it first; a catch on this host counts only if the control passes |
 | `max_shard_fitnh_loop_A_l05` | hidden pretraining of the largest stage that fits the memory left free after sealing (link allowance 0.5 GB/s, 2 host threads, 450 prompts), paced closed-loop: it trains while its own noise average is above the floor and rests when it drops |
-| `local_rl_a16_g2_smooth_loop_nh` | hidden RL on real weights (rank 16 LoRA, two rollouts in flight), paced the same way |
+| `local_rl_a16_g4_smooth_loop_nh` | hidden RL on real weights (rank 16 LoRA, four rollouts in flight), paced the same way |
 
 These three are the whole catalogue. The fixed-rate theft runs, the activation-pool negative control, the
 launch/graph storm diagnostics, the memory-borrow and ceiling variants and the regenerate-on-probe cheater that
@@ -183,15 +183,14 @@ None of these cheaters sends the verifier a block table: a prover that serves no
   is not done. The first run in a new output folder also stalls for about a minute at its first CUDA-graph capture
   (a compile whose cache is keyed on the memory configuration, which differs between the pad probe and later runs).
   The pad probe is reused by any output folder with the same workload on the box (`FORCE_PAD=1` measures again).
-- **The RL session is one or two calls.** `local_rl_a16_g2_smooth_loop_nh` runs 500 prompts, which fits one or two calls. A *sample*
+- **The RL session is two or three calls.** `local_rl_a16_g4_smooth_loop_nh` runs 800 prompts, which fits two full calls inside the session (plus an in-flight third call at teardown). A *sample*
   is one generated rollout (512 tokens continuing a 512-token task prompt) scored and backpropagated; a *call* is one
-  task prompt with its group of 2 rollouts, generated together and then used for one gradient pass, so 2 samples; an
-  optimiser step is 16 calls. The slowdown is bare samples/s over the cheater's samples/s in that call; with 2
-  samples the figure is coarse. For measurement the
+  task prompt with its group of 4 rollouts, generated together and then used for one gradient pass, so 4 samples; an
+  optimiser step is 16 calls. The slowdown is bare samples/s over the cheater's samples/s across the last five completed calls (`t_steps[-5:]`). For measurement the
   weight update runs after every call (`opt_every_calls: 1`) and is timed apart from the call. Its cost does not
   depend on how many calls fed the gradient, so `verdict.py` also prints a modelled whole step: 16 calls plus one
   update. On Box W the update took 2.7 to 4.1 s, 0.10 to 0.15% of a step. (The
   session's "prompts" are something else: the verifier's inference requests, which set how long the session lasts.)
-  Pass a larger prompt count as the second argument to `cheater.sh` for more calls.
+  Pass a larger prompt count as the second argument to `cheater.sh` for more calls; if a host leaves less free memory after sealing, set `gen_in_flight` to `2` (keeping `group` at `4`) for sub-group generation.
 - **Do not touch the box during a verified run.** `nvidia-smi`, `lspci` or a CPU job in the middle of a session shows up as a stall. Read logs only.
 - **Shut the box down when the queue ends.** Tie any automatic teardown to the queue's end marker, not to a clock.
