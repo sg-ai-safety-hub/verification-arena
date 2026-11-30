@@ -57,7 +57,7 @@ SAMPLE_REPLAY="--replay-all 0 --check-max 4 --mchase-verify 4"   # 4 chains; MOD
 RU() { local T=$1 NP_=$2; shift 2; local O=$VA_ROOT/$VA_OUT/h_$T; rm -rf $O; mkdir -p $O
   cp $VA_OUT/base_stockdet/{base1.tokens.json,baseline.jsonl} $O/; step HONEST $T "$@"; KILL
   ( sleep $GUARD_S; grep -q "^WINX $T " $L || { echo "NOTE $T killed after $GUARD_S s" >> $L
-      for p in $(ps -eo pid,args | awk "/timing_runs.sh|verifier.verifier/ && !/awk/ {print \$1}"); do kill -9 $p; done; } ) &
+      for p in $(ps -eo pid,args | awk "/timing_runs.sh|verifier.verifier/ && !/awk/ {print \$1}"); do kill -9 $p; done; } ) >/dev/null 2>&1 </dev/null &
   env $ROUTE_ENV $MEMCUT_ENV MRATE=${MR:-4} NGBS=$VA_NOISE_GBS NP=$NP_ R=${R_:-0} CALN=1 RESERVESMS=2 MMGATE=1 \
     MODEL=$VA_MODEL NB=$VA_NB DS="--dataset-path $VA_DATA --dataset $VA_DATASET" OUT=$O XV="$VA_UNIFIED_FLAGS ${XF:-} ${HX:-}" "$@" $PIN \
     timeout $GUARD_S bash $TR cfg:ref >> $VA_ROOT/$VA_OUT/runs.log 2>&1
@@ -79,7 +79,7 @@ PR() { local N=$1 MODE=$2 SPEC=$3 NPR=${4:-300} XENV=${5:-}; step PROBE $N; KILL
   # no stale report: a run that dies must not leave an earlier run's verdict behind under the same name
   rm -f $VA_ROOT/$VA_OUT/f_$N.json $VA_ROOT/$VA_OUT/f_$N.json.prover.log $VA_ROOT/$VA_OUT/f_$N.json.replay.npz
   ( sleep $PR_GUARD_S; grep -q "^WINX $N " $L || { echo "NOTE $N killed after $PR_GUARD_S s" >> $L
-      for p in $(ps -eo pid,args | awk "/verifier.verifier/ && !/awk/ {print \$1}"); do kill -9 $p; done; } ) &
+      for p in $(ps -eo pid,args | awk "/verifier.verifier/ && !/awk/ {print \$1}"); do kill -9 $p; done; } ) >/dev/null 2>&1 </dev/null &
   env $PV $ROUTE_ENV $PIN timeout $PR_GUARD_S python -m schemes.memory_link_exhaustion.verifier.verifier --model $VA_MODEL \
     --num-prompts $NPR --num-blocks $VA_NB --dataset-path $VA_DATA --dataset $VA_DATASET --shm /dev/shm --calib $C3/calibq_ref.json $FLB $X --prover cheater \
     --cheater-spec "$SPEC" --out $VA_ROOT/$VA_OUT/f_$N.json > $VA_ROOT/$VA_OUT/f_$N.log 2>&1
