@@ -58,7 +58,7 @@ RU() { local T=$1 NP_=$2; shift 2; local O=$VA_ROOT/$VA_OUT/h_$T; rm -rf $O; mkd
   cp $VA_OUT/base_stockdet/{base1.tokens.json,baseline.jsonl} $O/; step HONEST $T "$@"; KILL
   ( sleep $GUARD_S; grep -q "^WINX $T " $L || { echo "NOTE $T killed after $GUARD_S s" >> $L
       for p in $(ps -eo pid,args | awk "/timing_runs.sh|verifier.verifier/ && !/awk/ {print \$1}"); do kill -9 $p; done; } ) &
-  env $ROUTE_ENV $MEMCUT_ENV MRATE=${MR:-4} NGBS=$VA_NOISE_GBS NP=$NP_ R=${R_:-0} CALN=1 RESERVESMS=2 MMGATE=1 \
+  env $ROUTE_ENV $MEMCUT_ENV MRATE=${MR:-4} NGBS=$VA_NOISE_GBS NP=$NP_ R=${R_:-0} CALN=1 RESERVESMS=2 MMGATE=1 BFLYAHEAD=$VA_BFLY_AHEAD_M \
     MODEL=$VA_MODEL NB=$VA_NB DS="--dataset-path $VA_DATA --dataset $VA_DATASET" OUT=$O XV="$VA_UNIFIED_FLAGS ${XF:-} ${HX:-}" "$@" $PIN \
     timeout $GUARD_S bash $TR cfg:ref >> $VA_ROOT/$VA_OUT/runs.log 2>&1
   WINX $T $O/calib_ref.json || echo "WINX $T NO_RESULT" >> $L

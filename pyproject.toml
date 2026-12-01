@@ -9,6 +9,8 @@ requires-python = ">=3.10"
 
 [project.entry-points."vllm.general_plugins"]
 varena = "schemes.memory_link_exhaustion.inference.plugin:register"
+# tuned tiles for vLLM's batch-invariant matmul only (baseline runs: VLLM_PLUGINS=varena_mm); a no-op unless VARENA_MM_TUNED is set
+varena_mm = "baselines.inference.tuned_matmul:register"
 
 [tool.setuptools.packages.find]
 include = ["baselines*", "schemes*"]

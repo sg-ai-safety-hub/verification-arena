@@ -18,6 +18,10 @@ butterfly-encoded weights and KV in whole blocks on the way into the stock kerne
 tile boundaries. Expect about 1.9x on ShareGPT (1.89x on Box W, 16 Nov). `docs/RESULTS.md` has the
 measured numbers.
 
+`VA_TUNED=1` is an optional faster configuration with the same outputs (tuned tiles for vLLM's batch-invariant
+matmul, every W decoded ahead): about 1,790 tok/s baseline and 770 verified on one H200 NVL. It is off by default
+and has not been run against the cheaters. See `docs/TUNED_MATMUL.md`.
+
 ## What you need
 
 - **GPU:** one H200 (NVL or SXM, 141 GB) on PCIe Gen5 x16 at every hop. `check_host.sh` must show a raw

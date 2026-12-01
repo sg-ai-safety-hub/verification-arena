@@ -342,6 +342,8 @@ def _launch_log():
 
 def register():
     _launch_log()
+    from baselines.inference import tuned_matmul
+    tuned_matmul.install()          # VARENA_MM_TUNED: tuned tiles for vLLM's batch-invariant matmul (no-op when unset)
     _reserve_sms()
     _main_stream()
     _runahead()
