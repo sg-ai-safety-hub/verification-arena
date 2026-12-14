@@ -8,8 +8,9 @@ credit or a new rule can be judged on runs already made.
   replay.py need RUN...                         highest cumulative floor each run passes, with / without freeze credit
   replay.py floors [--margin 0.3 --w10-margin 0.5 --credit 1] HONEST...     floors from honest runs
   replay.py judge --floor F [--thr10 T --credit 1] RUN...                    verdicts under given floors
-  replay.py end [--floor F | --margin M] RUN...   end-of-session average (the one-number link rule); without
-                                                --floor: the floor the given honest runs would set
+  replay.py end [--floor F --min-s S | --margin M] RUN...   end-of-session average (the one-number link rule), by
+                                                the verifier's own arithmetic; without --floor: the floor the given
+                                                honest runs would set. Exit 1 if a run has no result. See end_rule().
   replay.py head [--floor F --rmax 60] RUN...    head rule: jumps / steps back between consecutive chases and the
                                                 rate counted from the chase heads
   replay.py sweep RUN                           theft sweep: noise rate in each theft segment, and the rate that
@@ -32,6 +33,7 @@ def load(path):
     d = np.load(npz)
     r = {"arr": np.asarray(d["arr_us"], dtype=np.float64) / 1e6, "ring_t": np.asarray(d["ring_t"], dtype=np.float64),
          "freeze": np.asarray(d["freeze"], dtype=np.float64).reshape(-1, 3), "W": int(d["W"]), "t0": float(d["t0_abs"]),
+         "arr_us": np.asarray(d["arr_us"], dtype=np.float64), "has_heads": "heads" in d,
          "heads": np.asarray(d["heads"], dtype=np.float64).reshape(-1, 3) if "heads" in d else np.zeros((0, 3)),
          "slack": float(d["slack"]), "floor": float(d["floor_gbs"]), "name": os.path.basename(npz).split(".json")[0]}
     j = npz[:-len(".replay.npz")]
@@ -65,14 +67,60 @@ def series(r, skip=5.0, tail=2.0):
     return list(np.diff(cw) * r["W"] / 1e9), F.credit_bins(r["freeze"], t_start, n), t_start
 
 
+def end_rule(r, credit=True):
+    """End-of-session rule, by the arithmetic of the verifier's report (rep["end_rule"] in verifier.py): windows
+    stamped by the send time of the last answered timed challenge minus the slack, over that time, with the freeze
+    credit accrued before the send time taken off the clock. Rates are rounded to four places, as in the report.
+
+    The time comes from the saved heads, one (send, recv, head) row per answered mixed chase or ring sample, in any
+    order. ring_t is not used when heads were saved: it holds every ring challenge sent, answered or not, and no
+    mixed chase.
+      heads saved but empty   no timed answer: no result ("gbs" None), as the verifier writes no end rule then
+      no heads in the file    an older file: the last ring send stands in, source "ring_t". An approximation: it is
+                              later than the verifier's time if that challenge went unanswered and earlier if a mixed
+                              chase followed it, and the file cannot say which.
+    A session longer than the arrival log is scored over the logged part, as in the verifier; that needs the window
+    count from the run json (replay.windows). Without it "arrival_log_full" is None and the whole time is scored,
+    which reads low for such a session and is exact for any other.
+    """
+    out = {"gbs": None, "source": None, "why": None}
+    if r.get("has_heads", len(r["heads"]) > 0):
+        if not len(r["heads"]):
+            out["why"] = "no timed answer was saved (heads is empty)"
+            return out
+        t, out["source"] = float(np.max(r["heads"][:, 0])), "heads"
+    elif len(r["ring_t"]):
+        t, out["source"] = float(np.max(r["ring_t"])), "ring_t"
+    else:
+        out["why"] = "the file has no heads and no ring challenge"
+        return out
+    arr = r["arr_us"] if "arr_us" in r else np.asarray(r["arr"], dtype=np.float64) * 1e6
+    el = t - r["slack"]
+    t_cr = t
+    rp = (r.get("json") or {}).get("replay") if isinstance(r.get("json"), dict) else None
+    nrep = rp.get("windows") if isinstance(rp, dict) else None
+    log_full = None if nrep is None else bool(int(nrep) > len(arr) and len(arr))
+    if log_full:
+        t_last = float(arr[-1]) * 1e-6
+        if t_last < el:
+            el, t_cr = t_last, t_last + r["slack"]
+    gb = int(np.searchsorted(arr, el * 1e6, side="right")) * r["W"] / 1e9
+    c = float(F.credit_before(r["freeze"], t_cr))
+    nc = round(gb / max(el, 1e-6), 4)
+    out.update({"elapsed_s": el, "gb": gb, "gbs_no_credit": nc, "credit_s": c, "arrival_log_full": log_full,
+                "gbs": round(gb / max(el - c, 1e-6), 4) if credit else nc})
+    return out
+
+
+def end_ok(e, floor, min_s=0.0):
+    """The verifier's verdict for an end_rule() result: long enough, and the four-place rate at or above the floor."""
+    return bool(e["elapsed_s"] >= min_s and e["gbs"] >= floor)
+
+
 def end_avg(r, credit=True):
-    """End-of-session rule: GB arrived by the last ring challenge over the elapsed time from t0 (credited clock)."""
-    if not len(r["ring_t"]):
-        return None, 0.0
-    t = float(r["ring_t"][-1]); el = t - r["slack"]
-    gb = np.searchsorted(r["arr"], el, side="right") * r["W"] / 1e9
-    c = F.credit_before(r["freeze"], t) if credit else 0.0
-    return gb / max(el - c, 1e-6), el
+    """(rate GB/s, elapsed s) of end_rule(); (None, 0.0) when the run has no result."""
+    e = end_rule(r, credit)
+    return (None, 0.0) if e["gbs"] is None else (e["gbs"], e["elapsed_s"])
 
 
 def run_stats(r, credit=True, lead=55, trail=10):
@@ -130,6 +178,8 @@ def main():
     ap.add_argument("--w10-margin", type=float, default=0.5)
     ap.add_argument("--floor", type=float, default=0.0)
     ap.add_argument("--thr10", type=float, default=None)
+    ap.add_argument("--min-s", type=float, default=None, help="end: a session shorter than this fails the floor "
+                    "(default: end_rule.min_s of the run json, else 0)")
     ap.add_argument("--rmax", type=float, default=60.0, help="head rule: nominal link maximum, GB/s")
     a = ap.parse_args()
     rs = [load(p) for p in a.runs]
@@ -140,15 +190,36 @@ def main():
             print(f"{r['name']}: need {n1:.2f} GB/s with credit, {n0:.2f} without | body mean {st.get('mean', 0):.2f} "
                   f"w10 {st.get('w10')} dips {st.get('dips')} credit {st.get('credit_s', 0):.2f} s | freezes {len(r['freeze'])}")
     elif a.cmd == "end":
-        vals = []
+        vals, approx, missing = [], 0, 0
         for r in rs:
-            e1, el = end_avg(r, True); e0, _ = end_avg(r, False)
-            vals.append(e1)
-            print(f"{r['name']}: end-of-session {e1:.2f} GB/s over {el:.0f} s ({e0:.2f} without credit)"
-                  + (f" -> {'passes' if e1 >= a.floor else 'CAUGHT'} at floor {a.floor}" if a.floor else ""))
+            e = end_rule(r, True)
+            if e["gbs"] is None:
+                missing += 1
+                print(f"{r['name']}: no end-of-session result: {e['why']}")
+                continue
+            ring = e["source"] == "ring_t"
+            approx += ring
+            vals.append(e["gbs"])
+            line = (f"{r['name']}: end-of-session {e['gbs']:.4f} GB/s over {e['elapsed_s']:.2f} s "
+                    f"({e['gbs_no_credit']:.4f} without credit)")
+            if a.floor:
+                ms = a.min_s
+                if ms is None:
+                    ms = float(((r["json"] or {}).get("end_rule") or {}).get("min_s") or 0.0)
+                short = e["elapsed_s"] < ms
+                line += (f" -> {'passes' if end_ok(e, a.floor, ms) else 'CAUGHT'} at floor {a.floor}"
+                         + (f" (shorter than the minimum {ms:g} s)" if short else ""))
+            if ring:
+                line += " [APPROXIMATE: no heads in this file, the last ring send was used; not the verifier's rule]"
+            if e["arrival_log_full"] is None:
+                line += " [no window count in the run json: a full arrival log would not be detected]"
+            print(line)
+        if missing:
+            print(f"{missing} run(s) without an end-of-session result" + ("" if a.floor else ": END_FLOOR not computed"))
+            sys.exit(1)
         if not a.floor and len(vals) > 1:
-            print(f"lowest {min(vals):.2f}, spread {max(vals) - min(vals):.2f}; END_FLOOR at margin {a.margin}: "
-                  f"{min(vals) - a.margin:.2f}")
+            print(f"lowest {min(vals):.4f}, spread {max(vals) - min(vals):.4f}; END_FLOOR at margin {a.margin}: "
+                  f"{min(vals) - a.margin:.2f}" + (f" [APPROXIMATE: {approx} run(s) by the last ring send]" if approx else ""))
     elif a.cmd == "head":
         for r in rs:
             h = F.head_rule(r["heads"], r["W"], a.rmax, r["freeze"] if cr else None)
