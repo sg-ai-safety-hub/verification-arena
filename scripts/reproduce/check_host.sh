@@ -10,6 +10,9 @@ for d in $(echo $P | tr / '\n' | grep -E '^[0-9a-f]{4}:[0-9a-f]{2}:'); do echo "
 echo "iommu: $(tr ' ' '\n' < /proc/cmdline | grep -i iommu | tr '\n' ' ')"
 nvidia-smi topo -m | head -3
 mkdir -p $VA_OUT/check_host
+# A repeated check starts without the previous verdict: run_all.sh skips the check on a cached NOISE_PATH OK, so an
+# interrupted or failed repeat must not leave the earlier pass behind.
+if [ "${CHECK_NOISE:-1}" = 1 ]; then rm -f -- "$VA_OUT/check_host/result.txt" || exit 1; fi
 python scripts/reproduce/linkbench.py | tee $VA_OUT/check_host/linkbench.txt
 # host memory and NUMA (informational): automatic NUMA balancing and per-node free memory
 echo "numa_balancing $(cat /proc/sys/kernel/numa_balancing 2>/dev/null || echo unknown)"
@@ -30,19 +33,24 @@ if [ "${CHECK_NOISE:-1}" = 1 ]; then
   FLB="${VA_VERIFIER_FLAGS% $VA_UNIFIED_FLAGS}"      # the noise stream and a plain mixed chase only
   mkdir -p $VA_OUT/check_host; R=""
   for i in $(seq ${NOISE_RUNS:-1}); do
+    rm -f -- "$VA_OUT/check_host/noise$i.json" || exit 1     # no stale report: only this run's own result counts
     for p in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader); do kill -9 $p; done 2>/dev/null; sleep 3; rm -f /dev/shm/varena_*
     env $VA_PROVER_ENV $ROUTE_ENV timeout 900 $PIN python -m schemes.memory_link_exhaustion.verifier.verifier \
       --model $VA_MODEL --num-prompts ${NOISE_PROMPTS:-75} --num-blocks $VA_NB --dataset-path $VA_DATA --dataset $VA_DATASET --shm /dev/shm $FLB --mchase-verify 2 --zero-weights --no-reference \
-      --prover cheater --cheater-spec '{"keep_w":true,"keep_k":true,"rate_tok_s":300}' --out $VA_OUT/check_host/noise$i.json > $VA_OUT/check_host/noise$i.log 2>&1
-    R="$R $(python -c "import json;print(json.load(open('$VA_OUT/check_host/noise$i.json'))['pcie']['rate_gbs'])" 2>/dev/null)"
+      --prover cheater --cheater-spec '{"keep_w":true,"keep_k":true,"rate_tok_s":300}' --out $VA_OUT/check_host/noise$i.json > $VA_OUT/check_host/noise$i.log 2>&1 || continue
+    rate=$(python -c "import json;print(float(json.load(open('$VA_OUT/check_host/noise$i.json'))['pcie']['rate_gbs']))" 2>/dev/null) || continue
+    R="$R $rate"
   done
   AER1=$(bash scripts/reproduce/link_errors.sh); echo "$AER1"; bash scripts/reproduce/link_errors.sh "$AER0" "$AER1"
-  python - "$RAW" "${NOISE_TOL_GBS:-2}" $R <<'PY' | tee $VA_OUT/check_host/result.txt
-import sys
-raw, tol, runs = float(sys.argv[1] or 0), float(sys.argv[2]), [float(x) for x in sys.argv[3:]]
+  python - "$RAW" "${NOISE_TOL_GBS:-2}" "${NOISE_RUNS:-1}" $R <<'PY' | tee $VA_OUT/check_host/result.txt
+import math, sys
+raw, tol, want = float(sys.argv[1] or 0), float(sys.argv[2]), int(sys.argv[3])
+runs = [float(x) for x in sys.argv[4:]]
 worst = min(runs) if runs else 0.0
-ok = raw > 0 and len(runs) >= 1 and worst >= raw - tol
+complete = len(runs) == want > 0 and all(map(math.isfinite, runs))     # every requested run gave a rate of its own
+ok = complete and raw > 0 and worst >= raw - tol
 print("NOISE_PATH", "OK" if ok else "WARN", "raw_h2d_32mib", raw, "noise_runs", runs, "tol", tol,
+      f"(expected {want} valid noise runs: see the noise logs)" if not complete else
       "" if ok else "(noise path cannot get within tol of the raw link: do not use this host for verdicts)")
 PY
 fi
