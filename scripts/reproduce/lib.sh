@@ -86,7 +86,9 @@ PR() { local N=$1 MODE=$2 SPEC=$3 NPR=${4:-300} XENV=${5:-}; step PROBE $N; KILL
   WINX $N $VA_ROOT/$VA_OUT/f_$N.json || echo "WINX $N NO_RESULT" >> $L
   grep -ah "OutOfMemory\|Traceback\|Error:" $VA_ROOT/$VA_OUT/f_$N.json.prover.log 2>/dev/null | tail -2 | cut -c1-200 | sed "s/^/FLOG $N /" >> $L; }
 
-# fin_thresh tag...: thresholds from this host's honest WINX lines in $L:
+# honest_ok tag: the tag's latest attempt in $L gave a result (floors.sh runs it otherwise)
+honest_ok() { grep -a "^=== HONEST $1 \|^WINX $1 " $L | tail -n 1 | grep -aq "^WINX $1 .* w10 [0-9]"; }
+# fin_thresh tag...: thresholds from this host's honest WINX lines in $L, the latest attempt of each tag:
 #   THR10 THR1 FLOOR HM_MCHASE HM_RING NRUNS FZMAX  (w10 floor = min w10 - VA_W10_MARGIN, default 0.5; cumulative =
 #   min mean - VA_FLOOR_MARGIN, default 0.3; tails
 #   >= 1.5 / 2.5; FZMAX = the largest freeze credit (s) among these honest runs, for the record, or "off" for
@@ -95,10 +97,16 @@ fin_thresh() { python - "$L" "$@" <<'PY'
 import sys, re, ast
 L, tags = sys.argv[1], set(sys.argv[2:])
 w1, w10, mean, mc, rg, fzc, end = [], [], [], [1.0], [1.0], [], []
+# RU replaces h_<tag> on every attempt, so only a tag's latest attempt counts, and it has to have given a result: an
+# attempt that is still open ("=== HONEST <tag>" with no WINX line after it) or that failed hides the earlier ones.
+latest = {}
 for line in open(L, errors="replace"):
-    if not line.startswith("WINX "): continue
-    t = line.split()[1]
-    if t not in tags or not re.search(r" w10 [0-9.]+", line): continue
+    p = line.split()
+    if line.startswith("=== HONEST ") and len(p) > 2: latest.pop(p[2], None)
+    elif line.startswith("WINX ") and len(p) > 1: latest[p[1]] = line
+for t in sorted(tags):
+    line = latest.get(t, "")
+    if not re.search(r" w10 [0-9.]+", line): sys.exit(f"fin_thresh: the latest honest run {t} has no result: run it again")
     g = lambda k: re.search(rf" {k} ([0-9.]+|None)", line).group(1)
     if g("w10") != "None": w10.append(float(g("w10"))); w1.append(float(g("w1"))); mean.append(float(g("mean")))
     m = re.search(r"maxT (\{[^}]*\})", line)

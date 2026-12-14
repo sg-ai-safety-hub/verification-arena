@@ -10,8 +10,12 @@ cd "$(dirname "$0")/../.."
 TAGS=${*:-h1 h2 h3}
 # floor runs check 4 sampled chains like every other run; FLOOR_REPLAY=full replays every answer's chain
 M=${FLOOR_REPLAY:-sample}
-for t in $TAGS; do grep -q "^WINX $t .* w10 [0-9]" $L || bash scripts/reproduce/honest.sh $t 300 $M; M=${FLOOR_REPLAY:-sample}; done
-read THR10 THR1 FLOOR HMC HMR NRUNS FZMAX ENDF MEANREF < <(fin_thresh $TAGS)
+# The floors in force are set aside first (floors.env.prev), so runs that fail or are interrupted below cannot leave
+# cheater.sh judging against floors that no longer match the honest runs on disk.
+[ ! -f $VA_OUT/floors.env ] || mv -f -- $VA_OUT/floors.env $VA_OUT/floors.env.prev || exit 1
+for t in $TAGS; do honest_ok $t || bash scripts/reproduce/honest.sh $t 300 $M; M=${FLOOR_REPLAY:-sample}; done
+T=$(fin_thresh $TAGS) || { echo "floors.sh: no floors written (the previous ones, if any, are in $VA_OUT/floors.env.prev)" >&2; exit 1; }
+read THR10 THR1 FLOOR HMC HMR NRUNS FZMAX ENDF MEANREF <<<"$T"
 set -- $TAGS
 cat > $VA_OUT/floors.env <<F
 # per-host floors from honest runs: $TAGS ($(date -u +%FT%TZ), $(hostname))
