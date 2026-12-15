@@ -20,6 +20,8 @@ measured numbers.
 
 ## What you need
 
+Before renting, see [GPU rental notes](../scripts/reproduce/README.md) for host checks and examples from Vast.ai and Modal.
+
 - **GPU:** one H200 (NVL or SXM, 141 GB) on PCIe Gen5 x16 at every hop. `check_host.sh` must show a raw
   host-to-device ceiling of about 55 GB/s or more with 32 MiB copies, and must print `NOISE_PATH OK`.
   Hosts that reach only 32 to 43 GB/s exist and cannot run the reference noise.
