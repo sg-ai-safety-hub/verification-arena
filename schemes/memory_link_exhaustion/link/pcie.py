@@ -606,7 +606,11 @@ class Checker:
 
     def rate_var(self):
         """Achieved noise GB/s over consecutive 1 s / 10 s / 60 s intervals (min, mean, max, sd): how small a
-        stolen share a rate rule could see."""
+        stolen share a rate rule could see.
+
+        The 1 s entry includes linear percentiles p10 and p90 and their interdecile range p90_p10
+        in decimal GB/s. These diagnostics use the same unrounded bins as sd, before the series_1s
+        export cap. Subtract before rounding. No additional trimming or freeze credit is applied."""
         s = self.rate_series
         if len(s) < 4:
             return None
@@ -621,6 +625,9 @@ class Checker:
             out[f"{int(L)}s"] = {"n": len(g), "min": round(float(g.min()), 3), "mean": round(float(g.mean()), 3),
                                  "max": round(float(g.max()), 3), "sd": round(float(g.std()), 4),
                                  "worst_dev": round(float(np.abs(g - g.mean()).max()), 4)}
+            if L == 1.0:
+                p10, p90 = (float(x) for x in np.percentile(g, [10, 90]))
+                out["1s"].update({"p10": round(p10, 3), "p90": round(p90, 3), "p90_p10": round(p90 - p10, 4)})
         s1 = np.diff(np.interp(np.arange(t[0] + 5.0, t[-1] - 2.0, 1.0), t, w)) * self.W / 1e9
         out["series_1s"] = [round(float(x), 3) for x in s1][:4000]
         # the Revealer's freeze credit that falls in each of those seconds (for the windowed floor)
