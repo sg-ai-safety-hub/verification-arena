@@ -169,7 +169,8 @@ per step; the tuned baseline's step is 29 ms.
 
 Same dedicated host. Each cheater was judged under that day's floors and calibration for the configuration named
 (`floors.sh`: three honest runs per configuration on 6 Dec, one on 7 Dec; the first run is the timing calibration).
-Sessions are 450 prompts for `max_shard` unless noted, 300 for the others.
+Unless noted, `max_shard` sessions used 450 prompts, `local_rl` used 500, and `idle_control_native` used 300.
+Both real-weight RL runs recorded `mchase_verify=200` and 202 replayed chains.
 
 | Cheater | Published configuration | `VA_TUNED=1` |
 |---|---|---|
