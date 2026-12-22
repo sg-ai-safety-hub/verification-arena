@@ -111,7 +111,7 @@ def _stop_python_loop(revealer):
 
 @contextmanager
 def python_loop(revealer):
-    """Run each timed case in its own process, including its refill thread."""
+    """Run each timed case in its own process, including any refill thread."""
     from unittest.mock import patch
     with patch.dict(os.environ, VARENA_NATIVE_REVEALER="0"):
         try:
