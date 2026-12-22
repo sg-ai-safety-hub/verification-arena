@@ -11,7 +11,7 @@ mkdir -p $OUT
 export VARENA_TRITON_GEMM=1 VLLM_BATCH_INVARIANT=1
 clean() { for p in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader); do kill -9 $p; done 2>/dev/null; pkill -9 -f "EngineCore" 2>/dev/null; for i in $(seq 60); do u=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1); [ "${u:-0}" -lt 2000 ] && break; sleep 1; done; for q in $(pgrep -f "spawn import spawn_main"); do kill -9 $q; done 2>/dev/null; rm -f /dev/shm/varena_*; }
 V() { T=$1; shift; echo "=== $T $(date +%T)"; clean
-      export VARENA_STEPLOG=$PWD/$OUT/$T.steps.npy
+      case $OUT in /*) export VARENA_STEPLOG=$OUT/$T.steps.npy;; *) export VARENA_STEPLOG=$PWD/$OUT/$T.steps.npy;; esac
       timeout 3600 python -m schemes.memory_link_exhaustion.verifier.verifier --model $MODEL --num-blocks $NB --shm /dev/shm --out $OUT/$T.json \
         --pad-mib ${PAD:-4096} ${PLAINW---plain-w 1} --num-prompts $NP ${DS:-} ${TOKCAP:+--max-batched-tokens $TOKCAP} "$@" ${XV:-} > $OUT/$T.log 2>&1; echo "rc $?"
       grep -a "verifier\] RESULT" $OUT/$T.log | cut -c1-300; clean; }
