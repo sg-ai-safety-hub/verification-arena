@@ -9,10 +9,10 @@
 Run: python schemes/memory_link_exhaustion/tests/test_noise_perm_cpu.py"""
 import os
 import sys
-import threading
 import types
 import importlib.abc
 import importlib.machinery
+from contextlib import contextmanager
 
 ROOTS = ("torch", "triton", "vllm", "transformers", "safetensors", "numba")
 
@@ -94,6 +94,44 @@ def min_repeat_distance(seq):
     return best
 
 
+def _stop_python_loop(revealer):
+    proc = revealer.proc
+    if proc is None or proc.pid is None:
+        return
+    try:
+        revealer.stop()
+        proc.join(timeout=5)
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=5)
+            if proc.is_alive():
+                raise RuntimeError("revealer did not stop after kill")
+
+
+@contextmanager
+def python_loop(revealer):
+    """Run each timed case in its own process, including its refill thread."""
+    from unittest.mock import patch
+    with patch.dict(os.environ, VARENA_NATIVE_REVEALER="0"):
+        try:
+            revealer.start()
+            if not revealer.proc.is_alive():
+                raise RuntimeError("revealer exited during startup")
+            yield
+            if not revealer.proc.is_alive():
+                raise RuntimeError("revealer exited before the timed check finished")
+        except BaseException:
+            # Keep the original startup or test exception if cleanup also fails.
+            try:
+                _stop_python_loop(revealer)
+            except Exception as error:
+                print(f"revealer cleanup failed: {error}", file=sys.stderr)
+            raise
+        else:
+            _stop_python_loop(revealer)
+
+
 def main():
     key = os.urandom(16)
     # 1-3 at the reference size: 64 GiB pool, 32 MiB windows -> 2,048 slots, 8,192 pages per slot
@@ -124,7 +162,7 @@ def main():
     # 4: Revealer -> checker, Python reveal loop, native revealer
     tmp = tempfile.mkdtemp()
     ck = types.SimpleNamespace(pool=types.SimpleNamespace(size=pool_b // 4), W=W, sched={"slack": 1.0})
-    r = pcie.Revealer(os.path.join(tmp, "rev"), 1 << 16, 777, 1e-3, 4e-3, ck, perm={"key": key, "horizon": H})
+    r = pcie.Revealer(os.path.join(tmp, "rev"), 1 << 16, 777, 1e-4, 0.0, ck, perm={"key": key, "horizon": H})
     tab = r.ktab
     check(r.ktab_n == len(tab) and r.ktab_n % S == 0, f"table of {r.ktab_n} windows ({r.ktab_n // S} cycles)")
     check((tab[:6 * S] == s).all(), "Revealer table = ref.perm_keys")
@@ -136,21 +174,15 @@ def main():
     check([ck.d0_all[i] for i in far] == exp_far and int(tab[0]) != ck.d0_all[r.ktab_n],
           f"schedule continues past the {r.ktab_n}-window table (epochs of {E}), no wrap")
     ck0 = types.SimpleNamespace(pool=types.SimpleNamespace(size=pool_b // 4), W=W, sched={"slack": 1.0})
-    pcie.Revealer(os.path.join(tmp, "rev0"), 1 << 16, 777, 1e-3, 4e-3, ck0)
+    r0 = pcie.Revealer(os.path.join(tmp, "rev0"), 1 << 16, 777, 1e-4, 0.0, ck0)
     check(all(ck0.d0_all[i] == ref.sched_key(777, i) for i in range(3000)), "flag off: checker keeps the fmix keys")
-    # Python reveal loop (VARENA_NATIVE_REVEALER=0) in a thread, timed schedule, 0.1 ms per window
-    for tag, perm in (("perm", r.perm_args), ("off", None)):
-        p = os.path.join(tmp, "py_" + tag)
-        _mm, _ = pcie.create_pool(p, pcie.rev_words(1 << 16) * 8, None)
-        np.frombuffer(_mm, dtype=np.int64)[:2 << 16] = -1           # as Revealer.__init__: nothing revealed yet
-        os.environ["VARENA_NATIVE_REVEALER"] = "0"
-        th = threading.Thread(target=pcie._reveal_loop, args=(p, 1 << 16, 777, 1e-4, 0.0, time.perf_counter() + 5,
-                                                               1.0, 0.0, None, None, perm), daemon=True)
-        th.start()
-        time.sleep(5.6)
-        a = np.memmap(p, dtype=np.int64, mode="r")[:1 << 16]
+    # Stop each 0.1 ms loop before the next case so it cannot compete with the refill thread.
+    for tag, rev in (("perm", r), ("off", r0)):
+        with python_loop(rev):
+            time.sleep(0.6)  # start() has already waited for the child to be ready
+        a = rev.rev
         got = {int(x) >> 32: int(x) & 0xFFFFFFFF for x in a if int(x) >= 0}
-        exp = (lambda i: int(tab[i])) if perm else (lambda i: ref.sched_key(777, i))
+        exp = (lambda i: int(tab[i])) if rev is r else (lambda i: ref.sched_key(777, i))
         bad = [(i, v, exp(i)) for i, v in got.items() if v != exp(i)][:3]
         check(len(got) > 1000 and not bad,
               f"Python reveal loop ({tag}): {len(got)} reveals match {bad}")
@@ -179,7 +211,7 @@ def main():
     ref.PERM_TAB_N = 1024
     try:
         ck2 = types.SimpleNamespace(pool=types.SimpleNamespace(size=(64 * W) // 4), W=W, sched={"slack": 1.0})
-        r2 = pcie.Revealer(os.path.join(tmp, "rev2"), 1 << 12, 5, 1e-3, 4e-3, ck2, perm={"key": key, "horizon": 999})
+        r2 = pcie.Revealer(os.path.join(tmp, "rev2"), 1 << 12, 5, 2e-3, 0.0, ck2, perm={"key": key, "horizon": 999})
         E2, S2, H2 = r2.perm_args["E"], r2.perm_args["S"], r2.perm_args["horizon"]
         ns2 = r2.perm_args["ns"]
         sl2 = [ref.sched_offset(ck2.d0_all[i], ns2) // pps for i in range(8 * E2)]
@@ -189,26 +221,19 @@ def main():
         d2 = min_repeat_distance(sl2)
         check(E2 == 256 and H2 == 16 and acc2.reused_pages == 0 and d2 >= H2,
               f"indefinite schedule over 8 epochs: ring reuse {acc2.reused_pages} pages, min repeat {d2} >= {H2}")
-        p2 = os.path.join(tmp, "py_epochs")
-        _mm2, _ = pcie.create_pool(p2, pcie.rev_words(1 << 12) * 8, None)
-        a2 = np.frombuffer(_mm2, dtype=np.int64)
-        a2[:2 << 12] = -1
-        os.environ["VARENA_NATIVE_REVEALER"] = "0"
-        import threading as _th
-        _th.Thread(target=pcie._reveal_loop, args=(p2, 1 << 12, 5, 2e-3, 0.0, time.perf_counter() + 4, 1.0, 0.0,
-                                                   None, None, r2.perm_args), daemon=True).start()
-        N2, got2, j = 1 << 12, {}, 0
-        t_end = time.perf_counter() + 9
-        while time.perf_counter() < t_end:            # fake prover: report every revealed window in order
-            x = int(a2[j % N2])
-            if x >= 0 and (x >> 32) == j:
-                got2[j] = x & 0xFFFFFFFF
-                a2[N2 + j % N2] = (j << 32) | (x & 0xFFFFFFFF)
-                j += 1
-            else:
-                time.sleep(0.0005)
+        a2, N2, got2, j = r2.all, r2.N, {}, 0
+        with python_loop(r2):
+            t_end = r2.t0 + 5
+            while time.perf_counter() < t_end:  # echo every revealed window in order
+                x = int(a2[j % N2])
+                if x >= 0 and (x >> 32) == j:
+                    got2[j] = x & 0xFFFFFFFF
+                    a2[N2 + j % N2] = x
+                    j += 1
+                else:
+                    time.sleep(0.0005)
         bad2 = [i for i, v in got2.items() if v != ck2.d0_all[i]][:3]
-        check(j > 3 * E2 and not bad2, f"Python reveal loop across {j // E2} epochs: {j} reveals match {bad2}")
+        check(j > r2.ktab_n and not bad2, f"Python reveal loop across {j // E2} epochs: {j} reveals match {bad2}")
     finally:
         ref.PERM_TAB_N = old_n
 
