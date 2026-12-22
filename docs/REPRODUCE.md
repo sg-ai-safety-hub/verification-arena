@@ -86,6 +86,8 @@ Every run appends one `WINX` summary line to `results/reproduce/arena.log` and t
 - **Honest run:** `HONEST PASS` with tok/s, how many outputs are identical to stock, and the noise rate.
 - **Cheater run:** `CAUGHT by <checks>` or `NOT CAUGHT`, then the workload rate and the slowdown against this box's
   own bare baselines.
+- **Verifier unhealthy:** `VOID / RERUN` in place of either headline when `verifier_healthy` failed, with any other
+  failed checks listed for diagnosis only.
 
 Three rules decide whether a result counts:
 
